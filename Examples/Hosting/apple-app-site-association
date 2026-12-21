@@ -1,0 +1,19 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appID": "TEAM_ID.io.alef.example",
+        "paths": [
+          "/oauth/callback",
+          "/oauth/logout"
+        ]
+      }
+    ]
+  },
+  "webcredentials": {
+    "apps": [
+      "TEAM_ID.io.alef.example"
+    ]
+  }
+}
