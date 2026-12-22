@@ -178,4 +178,47 @@ final class ClientFlowTests: XCTestCase {
         client.cancel()
         await assertALEFIDError(.cancelled) { try await task.value }
     }
+
+    func testSignInRequiresIDToken() async {
+        let store = MockCredentialStore()
+        let service = MockAppAuthService()
+        let client = try! makeClient(store: store, appAuth: service)
+        let task = Task { @MainActor in
+            try await client.signIn(presenting: UIViewController())
+        }
+        await waitForAuthorization(service)
+        let request = try! XCTUnwrap(service.lastAuthorizationRequest)
+        service.authorizationResult = .success(testAuthState(request: request, idToken: nil))
+        service.completeAuthorization()
+
+        await assertALEFIDError(.invalidTokenResponse) { try await task.value }
+        XCTAssertEqual(try store.load(), nil)
+    }
+
+    func testFailedResignInPreservesExistingRefreshCredential() async throws {
+        let store = MockCredentialStore()
+        let service = MockAppAuthService()
+        let client = try makeClient(store: store, appAuth: service)
+        let first = Task { @MainActor in
+            try await client.signIn(presenting: UIViewController())
+        }
+        await waitForAuthorization(service)
+        service.completeAuthorization()
+        _ = try await first.value
+        XCTAssertEqual(try store.load(), "refresh-token")
+
+        service.authorizationResult = nil
+        let second = Task { @MainActor in
+            try await client.signIn(presenting: UIViewController())
+        }
+        await waitForAuthorization(service, count: 2)
+        let request = try XCTUnwrap(service.lastAuthorizationRequest)
+        service.authorizationResult = .success(testAuthState(request: request, accessToken: ""))
+        service.completeAuthorization()
+
+        await assertALEFIDError(.invalidTokenResponse) { try await second.value }
+        XCTAssertEqual(try store.load(), "refresh-token")
+        let session = try await client.session()
+        XCTAssertEqual(session.accessToken, "access-token")
+    }
 }

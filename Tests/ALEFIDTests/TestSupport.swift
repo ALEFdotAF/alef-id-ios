@@ -57,8 +57,12 @@ internal func testTokenResponse(
         "expires_in": expiresIn,
         "scope": "openid profile email offline_access"
     ]
-    parameters["refresh_token"] = refreshToken
-    parameters["id_token"] = idToken
+    if let refreshToken {
+        parameters["refresh_token"] = refreshToken
+    }
+    if let idToken {
+        parameters["id_token"] = idToken
+    }
     return OIDTokenResponse(request: request, parameters: parameters)
 }
 
@@ -175,6 +179,7 @@ internal final class MockAppAuthService: ALEFIDAppAuthServing {
     private(set) var discoveryCount = 0
 
     let authorizationFlow = MockExternalUserAgentSession()
+    private(set) var authorizationCount = 0
     private(set) var lastAuthorizationRequest: OIDAuthorizationRequest?
     private var authorizationCompletion: (@MainActor (OIDAuthState?, Error?) -> Void)?
     var authorizationPresentationError: Error?
@@ -204,6 +209,7 @@ internal final class MockAppAuthService: ALEFIDAppAuthServing {
         completion: @escaping @MainActor (OIDAuthState?, Error?) -> Void
     ) throws -> any ALEFIDExternalFlow {
         if let authorizationPresentationError { throw authorizationPresentationError }
+        authorizationCount += 1
         lastAuthorizationRequest = request
         authorizationCompletion = completion
         if completesAuthorizationSynchronously {
@@ -289,8 +295,8 @@ internal func makeClient(
 }
 
 @MainActor
-internal func waitForAuthorization(_ service: MockAppAuthService) async {
-    for _ in 0..<100 where service.lastAuthorizationRequest == nil {
+internal func waitForAuthorization(_ service: MockAppAuthService, count: Int = 1) async {
+    for _ in 0..<100 where service.authorizationCount < count {
         await Task.yield()
     }
 }
@@ -298,6 +304,13 @@ internal func waitForAuthorization(_ service: MockAppAuthService) async {
 @MainActor
 internal func waitForLogout(_ service: MockAppAuthService) async {
     for _ in 0..<100 where service.lastEndSessionRequest == nil {
+        await Task.yield()
+    }
+}
+
+@MainActor
+internal func waitForRefresh(_ service: MockAppAuthService) async {
+    for _ in 0..<100 where service.tokenRequests.isEmpty {
         await Task.yield()
     }
 }

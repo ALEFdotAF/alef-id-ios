@@ -1,4 +1,5 @@
 import XCTest
+import UIKit
 @testable import ALEFID
 @preconcurrency import AppAuth
 
@@ -135,5 +136,59 @@ final class RefreshAndUserInfoTests: XCTestCase {
             domain: NSURLErrorDomain,
             code: URLError.notConnectedToInternet.rawValue
         )) { try await client.userInfo() }
+    }
+
+    func testRefreshWithoutNewIDTokenKeepsPreviousIDToken() async throws {
+        let store = MockCredentialStore()
+        let service = MockAppAuthService()
+        let postLogout = try ALEFIDRedirectURI.customScheme(testURL("io.alef.example://oauth/logout"))
+        let configuration = try testConfiguration(postLogout: postLogout)
+        let http = MockHTTPClient { request in
+            (Data(), testHTTPResponse(url: request.url!, status: 200))
+        }
+        let client = try makeClient(
+            configuration: configuration,
+            store: store,
+            appAuth: service,
+            http: http
+        )
+        let signIn = Task { @MainActor in
+            try await client.signIn(presenting: UIViewController())
+        }
+        await waitForAuthorization(service)
+        service.completeAuthorization()
+        _ = try await signIn.value
+
+        service.tokenParameters = [
+            "access_token": "new-access",
+            "token_type": "Bearer",
+            "expires_in": 3600
+        ]
+        _ = try await client.refresh()
+
+        let logout = Task { @MainActor in
+            try await client.logout(presenting: UIViewController())
+        }
+        await waitForLogout(service)
+        XCTAssertEqual(service.lastEndSessionRequest?.idTokenHint, "id-token")
+        service.completeLogout()
+        try await logout.value
+    }
+
+    func testSignOutDuringRefreshDoesNotRestoreSession() async {
+        let store = MockCredentialStore(credential: "stored-refresh")
+        let service = MockAppAuthService()
+        service.refreshYieldCount = 40
+        let client = try! makeClient(store: store, appAuth: service)
+
+        let refresh = Task { @MainActor in
+            try await client.refresh()
+        }
+        await waitForRefresh(service)
+        try! client.signOutLocally()
+
+        await assertALEFIDError(.cancelled) { try await refresh.value }
+        XCTAssertEqual(try store.load(), nil)
+        await assertALEFIDError(.missingRefreshCredential) { try await client.session() }
     }
 }

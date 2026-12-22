@@ -40,6 +40,8 @@ public final class ALEFIDClient {
     private var pendingAuthorization: ALEFIDPendingAuthorization?
     private var pendingLogout: ALEFIDPendingLogout?
     private var refreshTask: Task<ALEFIDSession, Error>?
+    private var refreshTaskGeneration: UInt64 = 0
+    private var sessionGeneration: UInt64 = 0
 
     public convenience init(configuration: ALEFIDConfiguration) {
         self.init(
@@ -111,11 +113,23 @@ public final class ALEFIDClient {
                 }
             }
         }
+        let previousTokens = tokens
+        let previousCredential = try? credentialStore.load()
+        sessionGeneration += 1
         do {
-            return try accept(authState: state)
+            return try accept(
+                authState: state,
+                previousRefreshToken: nil,
+                previousIDToken: nil,
+                requireIDToken: true
+            )
         } catch let signInError {
-            tokens = nil
-            try credentialStore.delete()
+            tokens = previousTokens
+            if let previousCredential {
+                try? credentialStore.save(previousCredential)
+            } else {
+                try? credentialStore.delete()
+            }
             throw signInError
         }
     }
@@ -167,14 +181,20 @@ public final class ALEFIDClient {
     }
 
     public func refresh() async throws -> ALEFIDSession {
-        if let refreshTask {
+        if let refreshTask, refreshTaskGeneration == sessionGeneration {
             return try await refreshTask.value
         }
+        let generation = sessionGeneration
         let task = Task { @MainActor in
-            try await performRefresh()
+            try await performRefresh(expectedGeneration: generation)
         }
         refreshTask = task
-        defer { refreshTask = nil }
+        refreshTaskGeneration = generation
+        defer {
+            if refreshTaskGeneration == generation {
+                refreshTask = nil
+            }
+        }
         return try await task.value
     }
 
@@ -205,11 +225,14 @@ public final class ALEFIDClient {
 
     public func signOutLocally() throws {
         cancel()
-        tokens = nil
+        invalidateLocalSession()
         try credentialStore.delete()
     }
 
     public func revoke() async throws {
+        if let refreshTask, refreshTaskGeneration == sessionGeneration {
+            _ = try? await refreshTask.value
+        }
         let refreshToken = try tokens?.refreshToken ?? credentialStore.load()
         let accessToken = tokens?.accessToken
         guard refreshToken != nil || accessToken != nil else { return }
@@ -233,13 +256,16 @@ public final class ALEFIDClient {
 
     public func logout(presenting viewController: UIViewController) async throws {
         try requireNoFlow()
+        if let refreshTask, refreshTaskGeneration == sessionGeneration {
+            _ = try? await refreshTask.value
+        }
         let idToken = tokens?.idToken
         var revocationError: Error?
         do {
             try await revoke()
         } catch {
             revocationError = error
-            tokens = nil
+            invalidateLocalSession()
             do {
                 try credentialStore.delete()
             } catch {
@@ -287,10 +313,14 @@ public final class ALEFIDClient {
         }
     }
 
-    private func performRefresh() async throws -> ALEFIDSession {
-        guard let refreshToken = try tokens?.refreshToken ?? credentialStore.load() else {
+    private func performRefresh(expectedGeneration: UInt64) async throws -> ALEFIDSession {
+        guard expectedGeneration == sessionGeneration else {
+            throw ALEFIDError.cancelled
+        }
+        guard let refreshToken = nonEmpty(try tokens?.refreshToken ?? credentialStore.load()) else {
             throw ALEFIDError.missingRefreshCredential
         }
+        let previousIDToken = tokens?.idToken
         let service = try await serviceMetadata()
         let request = OIDTokenRequest(
             configuration: service.configuration,
@@ -306,10 +336,19 @@ public final class ALEFIDClient {
         )
         do {
             let response = try await appAuth.performTokenRequest(request)
-            return try accept(tokenResponse: response, previousRefreshToken: refreshToken)
+            guard expectedGeneration == sessionGeneration else {
+                throw ALEFIDError.cancelled
+            }
+            return try accept(
+                tokenResponse: response,
+                previousRefreshToken: refreshToken,
+                previousIDToken: previousIDToken,
+                requireIDToken: false
+            )
         } catch {
             let nsError = error as NSError
-            if nsError.domain == OIDOAuthTokenErrorDomain,
+            if expectedGeneration == sessionGeneration,
+               nsError.domain == OIDOAuthTokenErrorDomain,
                nsError.code == OIDErrorCodeOAuthTokenInvalidGrant.rawValue {
                 tokens = nil
                 try credentialStore.delete()
@@ -319,21 +358,40 @@ public final class ALEFIDClient {
         }
     }
 
-    private func accept(authState: OIDAuthState) throws -> ALEFIDSession {
+    private func accept(
+        authState: OIDAuthState,
+        previousRefreshToken: String?,
+        previousIDToken: String?,
+        requireIDToken: Bool
+    ) throws -> ALEFIDSession {
         guard let response = authState.lastTokenResponse else {
             throw ALEFIDError.invalidTokenResponse
         }
-        return try accept(tokenResponse: response, previousRefreshToken: authState.refreshToken)
+        return try accept(
+            tokenResponse: response,
+            previousRefreshToken: previousRefreshToken ?? nonEmpty(authState.refreshToken),
+            previousIDToken: previousIDToken,
+            requireIDToken: requireIDToken
+        )
     }
 
     private func accept(
         tokenResponse: OIDTokenResponse,
-        previousRefreshToken: String?
+        previousRefreshToken: String?,
+        previousIDToken: String?,
+        requireIDToken: Bool
     ) throws -> ALEFIDSession {
-        guard let accessToken = tokenResponse.accessToken, !accessToken.isEmpty else {
+        guard let accessToken = nonEmpty(tokenResponse.accessToken) else {
             throw ALEFIDError.invalidTokenResponse
         }
-        let refreshToken = tokenResponse.refreshToken ?? previousRefreshToken
+        let refreshToken = nonEmpty(tokenResponse.refreshToken) ?? previousRefreshToken
+        let idToken = nonEmpty(tokenResponse.idToken) ?? previousIDToken
+        if requireIDToken, idToken == nil {
+            throw ALEFIDError.invalidTokenResponse
+        }
+        if requireIDToken, configuration.scopes.contains("offline_access"), refreshToken == nil {
+            throw ALEFIDError.invalidTokenResponse
+        }
         let scope = tokenResponse.scope ?? configuration.scopes.joined(separator: " ")
         let tokenSet = ALEFIDTokenSet(
             accessToken: accessToken,
@@ -341,7 +399,7 @@ public final class ALEFIDClient {
             expiresAt: tokenResponse.accessTokenExpirationDate,
             scopes: scope.split(separator: " ").map(String.init),
             refreshToken: refreshToken,
-            idToken: tokenResponse.idToken
+            idToken: idToken
         )
         if let refreshToken {
             try credentialStore.save(refreshToken)
@@ -350,6 +408,16 @@ public final class ALEFIDClient {
         }
         tokens = tokenSet
         return tokenSet.publicSession
+    }
+
+    private func invalidateLocalSession() {
+        sessionGeneration += 1
+        tokens = nil
+    }
+
+    private func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
 
     private func completeAuthorization(id: UUID, state: OIDAuthState?, error: Error?) {

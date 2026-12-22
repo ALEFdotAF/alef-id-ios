@@ -1,6 +1,6 @@
 # ALEF ID iOS SDK — `ALEFID` Swift Package (0.1.0)
 
-**Package:** `ALEFID` · **Version:** `0.1.0` · **Runtime:** iOS 15+, Swift 6, Xcode 16 · **License:** MIT
+**Package:** `ALEFID` · **Version:** `0.1.0` · **Runtime:** iOS 15+, Swift 6, Xcode 16 · **License:** Apache-2.0
 
 > **Status:** Local source and unit-test deliverable. Live ALEF ID interoperability, OIDC certification, and public package-registry publication are not claimed; see the verification and live-integration sections below.
 
@@ -14,7 +14,7 @@
 | Product | ALEF ID OAuth 2.0 / OpenID Connect |
 | Repository | `https://github.com/ALEFdotAF/alef-id-ios` |
 | Brand and login elements | [`BRAND.md`](BRAND.md) |
-| License | MIT |
+| License | Apache-2.0 |
 
 ## Contents
 
@@ -40,12 +40,15 @@
 - Refresh tokens are stored only in Keychain as non-synchronizing, this-device-only, when-unlocked generic passwords. Access tokens and ID tokens remain in memory. No `UserDefaults`, files, or ordinary local storage are used.
 - Concurrent refresh calls share one operation to avoid refresh-token rotation races. An OAuth `invalid_grant` clears the invalid credential.
 - Public errors contain error domains/codes, not callback URLs, authorization codes, tokens, or response bodies.
+- UserInfo and revocation requests use an ephemeral session that does not follow HTTP redirects, so bearer and refresh tokens are not forwarded to a redirected host.
+- An in-flight refresh cannot restore or overwrite a session after sign-in, sign-out, or revocation.
 - AppAuth validates supported ID Token fields including nonce, but does not verify JWT signatures. ALEFID therefore does not expose ID Token claims as verified identity data; use `userInfo()` for identity claims. Do not add ad-hoc JWT validation.
 
 ## Requirements
 
 - iOS 15 or later
 - Xcode 16 or later with Swift 6
+- AppAuth-iOS 3.1.0 or later
 - An ALEF ID public/native client registered with the exact redirect URI and scopes
 - HTTPS universal-link callbacks require iOS 17.4 or later. Use the custom-scheme policy when supporting iOS 15–17.3.
 
@@ -69,7 +72,7 @@ For a tagged release, select the `0.1.0` release in Xcode, or use `.exact("0.1.0
 
 1. Review `CHANGELOG.md` and the release's resolved AppAuth version.
 2. Change the ALEFID package requirement to the desired release. For `0.1.x` development releases, prefer an exact requirement; `0.x` minor releases may contain API changes.
-3. Resolve package dependencies and confirm that AppAuth remains on a supported 3.x release.
+3. Resolve package dependencies and confirm that AppAuth remains on a supported 3.1+ release. HTTPS universal-link callbacks require AppAuth 3.1.0 or later.
 4. Re-register no redirect unless the URI changed. Re-run callback, refresh rotation, revocation, and logout tests on an iOS simulator and a physical device before rollout.
 5. Existing Keychain items use the configured `keychainService`; changing it starts a new local session. Keep it stable across upgrades. Changing `keychainAccessGroup` requires the corresponding app entitlement.
 
