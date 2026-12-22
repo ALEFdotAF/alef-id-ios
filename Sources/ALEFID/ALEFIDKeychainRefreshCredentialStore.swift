@@ -41,7 +41,10 @@ public struct ALEFIDKeychainRefreshCredentialStore: ALEFIDRefreshCredentialStore
         var query = baseQuery()
         let updateStatus = SecItemUpdate(
             query as CFDictionary,
-            [kSecValueData as String: data] as CFDictionary
+            [
+                kSecValueData as String: data,
+                kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            ] as CFDictionary
         )
         if updateStatus == errSecSuccess {
             return

@@ -4,18 +4,39 @@ internal protocol ALEFIDHTTPClient: Sendable {
     func data(for request: URLRequest) async throws -> (Data, URLResponse)
 }
 
-internal struct ALEFIDURLSessionHTTPClient: ALEFIDHTTPClient {
+internal final class ALEFIDURLSessionHTTPClient: ALEFIDHTTPClient, @unchecked Sendable {
+    private let redirectDelegate: ALEFIDRedirectDenyingDelegate
     private let session: URLSession
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.timeoutIntervalForRequest = 30
-        session = URLSession(configuration: configuration)
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        let redirectDelegate = ALEFIDRedirectDenyingDelegate()
+        self.redirectDelegate = redirectDelegate
+        session = URLSession(
+            configuration: configuration,
+            delegate: redirectDelegate,
+            delegateQueue: nil
+        )
     }
 
     func data(for request: URLRequest) async throws -> (Data, URLResponse) {
         try await session.data(for: request)
+    }
+}
+
+private final class ALEFIDRedirectDenyingDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
     }
 }
 

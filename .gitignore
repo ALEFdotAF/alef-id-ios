@@ -1,4 +1,6 @@
 # Dependencies and generated build output
+.build/
+.swiftpm/
 node_modules/
 vendor/
 dist/

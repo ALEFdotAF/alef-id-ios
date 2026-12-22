@@ -2,6 +2,18 @@
 
 All notable changes to the ALEF ID iOS SDK are documented here. This package follows Semantic Versioning independently of other ALEF packages. Until 1.0.0, minor versions may contain breaking API changes.
 
+## Unreleased
+
+### Fixed
+
+- Discard in-flight refresh results after sign-in, local sign-out, or revocation so a completed refresh cannot restore or overwrite the current session.
+- Keep the previous refresh credential when a later sign-in fails after authorization.
+- Require an ID token on OpenID Connect sign-in, require a refresh token when `offline_access` is requested, and keep the previous ID token when a refresh response omits one.
+- Stop following HTTP redirects on UserInfo and revocation requests.
+- Reapply this-device-only Keychain accessibility when a refresh credential is rotated.
+- Require AppAuth 3.1.0 or later so HTTPS universal-link callbacks can complete on iOS 17.4+.
+- Document the package license as Apache-2.0 to match `LICENSE`.
+
 ## 0.1.0 - 2026-11-29
 
 ### Added
